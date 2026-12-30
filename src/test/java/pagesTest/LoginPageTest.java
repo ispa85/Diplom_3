@@ -1,6 +1,8 @@
 package pagesTest;
 
+import api.UserClient;
 import io.qameta.allure.junit4.DisplayName;
+import io.restassured.response.Response;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -12,111 +14,98 @@ import pages.HomePage;
 import pages.LoginPage;
 import pages.RegisterPage;
 
+import java.util.UUID;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static utils.WebDriverFactory.create;
 
 @RunWith(Parameterized.class)
 public class LoginPageTest {
+    private static final String NAME = "Irina";
+    private static final String PASSWORD = "777yyy";
+
     private WebDriver driver;
-    private final String browser;
-    private final String email;
+    private String email;
+    private String accessToken;
     private final String password;
     private final boolean expectSuccess;
 
-    public LoginPageTest(String browser, String email, String password, boolean expectSuccess) {
-        this.browser = browser;
-        this.email = email;
+    public LoginPageTest(String password, boolean expectSuccess) {
         this.password = password;
         this.expectSuccess = expectSuccess;
     }
 
-    @Parameterized.Parameters(name = "{0}: {1}")
+    @Parameterized.Parameters(name = "password={0}")
     public static Object[][] dataTest() {
         return new Object[][] {
-                {"chrome", "ispa85@yandex.ru",  "777yyy", true},   // валидные данные
-                {"chrome", "ispa85@yandex.ru",  "wrong",  false},  // неверный пароль
-                {"yandex", "ispa856@yandex.ru", "777yyy", true},
-                {"yandex", "ispa856@yandex.ru", "wrong",  false}
+                {PASSWORD, true},    // валидные данные — юзер реально создан через API
+                {"wrong",  false}    // неверный пароль у того же созданного юзера
         };
     }
 
     @Before
     public void setup() {
-        driver = create(browser);
+        // 1. Пользователь создаётся через API, а не через UI
+        email = "ispa85_" + UUID.randomUUID().toString().substring(0, 8) + "@yandex.ru";
+        Response response = UserClient.register(email, PASSWORD, NAME);
+        assertEquals("Пользователь не создан через API: " + response.asString(),
+                200, response.getStatusCode());
+        accessToken = response.jsonPath().getString("accessToken");
+
+        // 2. Браузер выбирает фабрика: -Dbrowser -> $BROWSER -> config.properties -> chrome
+        driver = create();
         driver.manage().window().maximize();
     }
 
     @Test
     @DisplayName("Login by SignIn Button")
     public void loginSignIn() {
-        // 1. открываем главную
-        driver.get("https://qa-stellarburgers.education-services.ru/");
         HomePage homePage = new HomePage(driver);
-
-        // 2. нажимаем «Войти в аккаунт»
+        homePage.open();
         homePage.clickSignInButton();
 
-        // 3. попадаем на форму логина и заполняем её
         LoginPage loginPage = new LoginPage(driver);
         loginPage.fillLoginForm(email, password);
         loginPage.clickLoginButton();
 
         if (expectSuccess) {
-            // после успешного входа оказываемся в личном кабинете
-            assertTrue(
-                    "После входа не видна ссылка на личный кабинет",
+            assertTrue("После входа не видна ссылка на личный кабинет",
                     loginPage.isProfileLinkVisible());
         } else {
-            assertEquals("URL должен остаться на /login",
-                    "https://qa-stellarburgers.education-services.ru/login",
-                    driver.getCurrentUrl());
+            assertTrue("После неудачного входа должны остаться на /login",
+                    loginPage.isStillOnLoginPage());
         }
     }
 
     @Test
-    @DisplayName("Login by AccountButton")
+    @DisplayName("Login by Account Button")
     public void loginAccount() {
-        // 1. открываем главную
-        driver.get("https://qa-stellarburgers.education-services.ru/");
         HomePage homePage = new HomePage(driver);
+        homePage.open();
+        homePage.clickAccountButton();
 
-        // 2. нажимаем «Личный кабинет»
-        homePage.clickSignInButton();
-
-        // 3. попадаем на форму логина и заполняем её
         LoginPage loginPage = new LoginPage(driver);
-        loginPage.waitUntilOpened();
-        loginPage.dumpInputs();
         loginPage.fillLoginForm(email, password);
         loginPage.clickLoginButton();
 
         if (expectSuccess) {
-            // после успешного входа оказываемся в личном кабинете
-            assertTrue(
-                    "После входа не видна ссылка на личный кабинет",
+            assertTrue("После входа не видна ссылка на личный кабинет",
                     loginPage.isProfileLinkVisible());
         } else {
-            assertEquals("URL должен остаться на /login",
-                    "https://qa-stellarburgers.education-services.ru/login",
-                    driver.getCurrentUrl());
+            assertTrue("После неудачного входа должны остаться на /login",
+                    loginPage.isStillOnLoginPage());
         }
     }
 
     @Test
     @DisplayName("Login via register page and link SignIn")
     public void loginViaRegisterPage() {
-        // 1. открываем страницу регистрации
-        driver.get("https://qa-stellarburgers.education-services.ru/register");
         RegisterPage registerPage = new RegisterPage(driver);
-        registerPage.waitUntilOpened();
-
-        // 2. нажимаем ссылку «Войти» — попадаем на форму логина
+        registerPage.open();
         registerPage.clickLoginLink();
 
-        // 3. заполняем форму и входим
         LoginPage loginPage = new LoginPage(driver);
-        loginPage.dumpInputs();
         loginPage.fillLoginForm(email, password);
         loginPage.clickLoginButton();
 
@@ -124,30 +113,18 @@ public class LoginPageTest {
             assertTrue("После входа не видна ссылка на личный кабинет",
                     loginPage.isProfileLinkVisible());
         } else {
-            // при неверном пароле остаёмся на форме логина
             assertTrue("После неудачного входа должны остаться на /login",
-                    driver.getCurrentUrl().contains("/login"));
+                    loginPage.isStillOnLoginPage());
         }
     }
-
-
-
 
     @Test
     @DisplayName("Login via link Forgot Password")
     public void loginViaForgotPasswordPage() {
-        // 1. открываем страницу восстановления пароля
-        driver.get("https://qa-stellarburgers.education-services.ru/forgot-password");
-
-
-
         ForgotPasswordPage forgotPage = new ForgotPasswordPage(driver);
-        forgotPage.waitUntilOpened();
-
-        // 2. нажимаем ссылку «Войти» — попадаем на форму логина
+        forgotPage.open();
         forgotPage.clickLoginLink();
 
-        // 3. заполняем форму и входим
         LoginPage loginPage = new LoginPage(driver);
         loginPage.fillLoginForm(email, password);
         loginPage.clickLoginButton();
@@ -156,18 +133,18 @@ public class LoginPageTest {
             assertTrue("После входа не видна ссылка на личный кабинет",
                     loginPage.isProfileLinkVisible());
         } else {
-            // при неверном пароле остаёмся на форме логина
             assertTrue("После неудачного входа должны остаться на /login",
-                    driver.getCurrentUrl().contains("/login"));
+                    loginPage.isStillOnLoginPage());
         }
     }
 
-
     @After
     public void teardown() {
+        // 1. Удаляем созданного через API пользователя
+        UserClient.delete(accessToken);
+        // 2. Закрываем браузер
         if (driver != null) {
             driver.quit();
         }
     }
 }
-
